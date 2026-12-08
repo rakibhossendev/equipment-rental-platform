@@ -1,0 +1,936 @@
+openapi: 3.1.0
+info:
+  title: Equipment Rental Platform API
+  version: 1.0.0
+  description: |
+    REST API for the Equipment Rental Platform (Express 5 + MongoDB).
+
+    All JSON responses use the envelope `{ success, message, data, meta? }`.
+    Authenticated endpoints require `Authorization: Bearer <JWT>` where the JWT is
+    issued by the web application's Better Auth instance and verified by this API
+    against `GET {clientBaseURL}/api/auth/jwks`.
+
+    Base URL shown as `http://localhost:5000` (the default local `PORT`).
+  license:
+    name: See repository LICENSE.md
+servers:
+  - url: http://localhost:5000
+    description: Local development
+tags:
+  - name: Health
+  - name: Home
+  - name: Users
+  - name: Equipment
+  - name: Favorites
+  - name: Payments
+  - name: Rentals
+  - name: Analytics
+
+paths:
+  /:
+    get:
+      tags: [Health]
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Plain HTML health message
+          content:
+            text/html:
+              schema:
+                type: string
+                example: <h1>Express server is running..</h1>
+
+  /home-data:
+    get:
+      tags: [Home]
+      summary: Homepage data (featured/recent equipment, categories, stats)
+      description: Returns only Approved equipment with availableQuantity > 0.
+      security: []
+      responses:
+        "200":
+          description: Homepage payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeDataResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (admin only)
+      description: Sensitive fields (credentials/tokens) are excluded via projection.
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+          description: Regex-escaped case-insensitive match on name or email
+        - name: role
+          in: query
+          schema: { type: string, enum: [admin, owner, customer] }
+      responses:
+        "200":
+          description: Paginated users
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedUsersResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /users/profile:
+    get:
+      tags: [Users]
+      summary: Get own profile
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponse"
+        "400":
+          description: Invalid user ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Profile not found
+    patch:
+      tags: [Users]
+      summary: Update own profile (partial)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1 }
+                image: { type: string }
+                phoneNumber: { type: string }
+                address: { type: string }
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponse"
+        "400":
+          description: Validation error (no fields / invalid field)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: User not found
+
+  /update-user-role/{id}:
+    patch:
+      tags: [Users]
+      summary: Change a user's role (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [admin, owner, customer] }
+      responses:
+        "200":
+          description: Role updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+        "400":
+          description: Invalid user ID or role
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: User not found
+
+  /equipments:
+    get:
+      tags: [Equipment]
+      summary: Public equipment catalog (Approved only)
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit12"
+        - name: search
+          in: query
+          schema: { type: string }
+          description: Regex-escaped match on equipmentName or location
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: rentalType
+          in: query
+          schema: { type: string, enum: [Daily, Weekly, Monthly] }
+        - name: minPrice
+          in: query
+          schema: { type: number }
+        - name: maxPrice
+          in: query
+          schema: { type: number }
+        - name: availability
+          in: query
+          schema: { type: string, enum: ["available", "true", "unavailable", "false"] }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [price-asc, price-desc, recent, newest] }
+      responses:
+        "200":
+          description: Paginated catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedEquipmentsResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /equipments/all-equipments:
+    get:
+      tags: [Equipment]
+      summary: All equipment, any status (admin only)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [Pending, Approved, Rejected] }
+      responses:
+        "200":
+          description: Paginated equipment list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedEquipmentsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /equipments/{id}:
+    get:
+      tags: [Equipment]
+      summary: Equipment details
+      description: Customers see Approved equipment only; admins see any status.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Equipment document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+        "400":
+          description: Invalid equipment ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Equipment not found
+
+  /equipments/my-equipment/{id}:
+    get:
+      tags: [Equipment]
+      summary: Owner's own equipment details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Equipment document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+        "400":
+          description: Invalid equipment ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Not found or not owned by caller
+
+  /my-equipments:
+    get:
+      tags: [Equipment]
+      summary: Owner's listings (paginated)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [Pending, Approved, Rejected] }
+      responses:
+        "200":
+          description: Paginated owner equipment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedEquipmentsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /add-equipment:
+    post:
+      tags: [Equipment]
+      summary: Create a listing (owner only)
+      description: |
+        The server forces `status: "Pending"` and `creatorEmail`/`ownerInformation.email`
+        from the JWT — client-supplied values for these fields are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [equipmentName, category, location, rentalPrice, rentalType, availableQuantity]
+              properties:
+                equipmentName: { type: string }
+                category: { type: string }
+                location: { type: string }
+                rentalPrice: { type: number, exclusiveMinimum: 0 }
+                rentalType: { type: string, enum: [Daily, Weekly, Monthly] }
+                availableQuantity: { type: integer, minimum: 0 }
+                description: { type: string }
+                equipmentCondition: { type: string }
+                brand: { type: string }
+                model: { type: string }
+                equipmentImage: { type: string }
+                rentalTermsAndConditions: { type: string }
+                ownerInformation:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    phone: { type: string }
+                    address: { type: string }
+            example:
+              equipmentName: Bosch Hammer Drill
+              category: Tools
+              location: Dhaka
+              rentalPrice: 500
+              rentalType: Daily
+              availableQuantity: 3
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      insertedId: { type: string }
+                      status: { type: string, enum: [Pending] }
+        "400":
+          description: Validation error
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /owner-action/update/{id}:
+    patch:
+      tags: [Equipment]
+      summary: Edit own listing (owner only)
+      description: Editing an Approved listing resets status to Pending.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Any subset of the whitelisted editable fields
+      responses:
+        "200":
+          description: Updated equipment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+        "400":
+          description: Invalid ID / no valid fields / invalid price or quantity
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Not found or not owned
+
+  /owner-action/delete/{id}:
+    delete:
+      tags: [Equipment]
+      summary: Delete own listing (owner only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+        "400":
+          description: Invalid ID / delete failed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Not found or not owned
+
+  /update-equipment-status/{id}:
+    patch:
+      tags: [Equipment]
+      summary: Approve / reject a listing (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [Pending, Approved, Rejected] }
+      responses:
+        "200":
+          description: Status updated
+        "400":
+          description: Invalid ID or status
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Equipment not found
+
+  /admin-action/update/{id}:
+    patch:
+      tags: [Equipment]
+      summary: Edit any listing (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Updated equipment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipmentResponse"
+        "400":
+          description: Validation error / no changes
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Equipment not found
+
+  /admin-action/delete/{id}:
+    delete:
+      tags: [Equipment]
+      summary: Delete any listing (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+        "400":
+          description: Invalid ID / delete failed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Equipment not found
+
+  /favorites:
+    post:
+      tags: [Favorites]
+      summary: Add equipment to favorites (customer only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [equipmentId]
+              properties:
+                equipmentId: { type: string }
+      responses:
+        "201":
+          description: Favorite created
+        "400":
+          description: Invalid equipment ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Approved equipment not found
+        "409":
+          description: Already favorited
+    get:
+      tags: [Favorites]
+      summary: List own favorites (customer only)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Paginated favorites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Favorite" }
+                  meta: { $ref: "#/components/schemas/PaginationMeta" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /favorites/{id}:
+    delete:
+      tags: [Favorites]
+      summary: Remove a favorite (customer only, own favorites only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Removed
+        "400":
+          description: Invalid favorite ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Favorite not found
+
+  /payments/stripe:
+    post:
+      tags: [Payments]
+      summary: Create booking + Stripe Checkout session (customer only)
+      description: |
+        Price is computed server-side as rentalPrice × duration × quantity.
+        Owners cannot rent their own equipment. Inserts a Pending booking before
+        creating the Checkout session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [equipmentId, startDate, endDate, quantity]
+              properties:
+                equipmentId: { type: string }
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+                quantity: { type: integer, minimum: 1 }
+            example:
+              equipmentId: 665f1234abcd1234abcd1234
+              startDate: "2026-12-01"
+              endDate: "2026-12-05"
+              quantity: 1
+      responses:
+        "200":
+          description: Checkout session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      checkoutUrl: { type: string, format: uri }
+                      bookingId: { type: string }
+        "400":
+          description: Invalid booking info / not approved / own equipment / no stock / bad dates
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Equipment not found
+        "500":
+          description: Failed to create payment session
+
+  /payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Stripe webhook (signature-verified, raw body)
+      description: |
+        Processes checkout.session.completed: verifies stripe-signature, then runs a
+        MongoDB transaction (replica set required) that deducts stock, confirms the
+        booking, and upserts the payment. Idempotent via paymentStatus guard +
+        stripeSessionId upsert.
+      security: []
+      responses:
+        "200":
+          description: Received / processed
+        "400":
+          description: Invalid signature or booking ID
+        "500":
+          description: Processing failed
+
+  /my-rentals:
+    get:
+      tags: [Rentals]
+      summary: Own bookings, projected fields (customer only)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: bookingStatus
+          in: query
+          schema: { type: string, enum: [Pending, Confirmed, Completed, Cancelled] }
+        - name: paymentStatus
+          in: query
+          schema: { type: string, enum: [Pending, Paid, Failed] }
+      responses:
+        "200":
+          description: Paginated rentals
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /all-rentals:
+    get:
+      tags: [Rentals]
+      summary: All bookings with populated customer/owner info (admin only)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: bookingStatus
+          in: query
+          schema: { type: string }
+        - name: paymentStatus
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Paginated rentals with populated fields
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /owner-rentals:
+    get:
+      tags: [Rentals]
+      summary: Bookings for own equipment (owner only)
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+      responses:
+        "200":
+          description: Paginated shaped rentals
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /analytics/dashboard-stats:
+    get:
+      tags: [Analytics]
+      summary: Role-aware dashboard statistics
+      description: Response shape depends on the token role (admin / owner / customer).
+      responses:
+        "200":
+          description: Analytics payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      role: { type: string, enum: [admin, owner, customer] }
+                      overview: { type: object }
+                      charts: { type: object, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: JWT obtained from the web app (`GET /api/auth/token`), verified via JWKS.
+
+  parameters:
+    page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    limit12:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 12 }
+
+  responses:
+    Unauthorized:
+      description: Missing/invalid Bearer token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example: { success: false, message: Invalid or expired token, data: null }
+    Forbidden:
+      description: Role not permitted
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example: { success: false, message: "Forbidden: You do not have the required role to access this resource", data: null }
+    InternalError:
+      description: Server error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data: {}
+
+    ErrorEnvelope:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        data: { type: "null" }
+
+    PaginationMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+        hasNextPage: { type: boolean }
+        hasPrevPage: { type: boolean }
+
+    OwnerInfo:
+      type: object
+      properties:
+        name: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        address: { type: string }
+
+    Equipment:
+      type: object
+      required: [_id, equipmentName, category, location, rentalPrice, rentalType, availableQuantity, status]
+      properties:
+        _id: { type: string }
+        creatorEmail: { type: string }
+        equipmentName: { type: string }
+        description: { type: string }
+        category: { type: string }
+        location: { type: string }
+        rentalPrice: { type: number }
+        rentalType: { type: string, enum: [Daily, Weekly, Monthly] }
+        availableQuantity: { type: integer, minimum: 0 }
+        equipmentCondition: { type: string }
+        brand: { type: string }
+        model: { type: string }
+        equipmentImage: { type: string }
+        rentalTermsAndConditions: { type: string }
+        status: { type: string, enum: [Pending, Approved, Rejected] }
+        ownerInformation: { $ref: "#/components/schemas/OwnerInfo" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Favorite:
+      type: object
+      properties:
+        _id: { type: string }
+        equipmentId: { type: string }
+        userId: { type: string }
+        userEmail: { type: string }
+        equipmentName: { type: string }
+        category: { type: string }
+        equipmentImage: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    EquipmentResponse:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Equipment" }
+
+    PaginatedEquipmentsResponse:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/Equipment" }
+            meta: { $ref: "#/components/schemas/PaginationMeta" }
+
+    ProfileResponse:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                _id: { type: string }
+                name: { type: string }
+                email: { type: string }
+                image: { type: string, nullable: true }
+                phoneNumber: { type: string, nullable: true }
+                address: { type: string, nullable: true }
+                role: { type: string, enum: [admin, owner, customer] }
+                createdAt: { type: string, format: date-time }
+
+    PaginatedUsersResponse:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                type: object
+                properties:
+                  _id: { type: string }
+                  name: { type: string }
+                  email: { type: string }
+                  emailVerified: { type: boolean }
+                  image: { type: string, nullable: true }
+                  role: { type: string, enum: [admin, owner, customer] }
+                  phoneNumber: { type: string, nullable: true }
+                  address: { type: string, nullable: true }
+                  createdAt: { type: string, format: date-time }
+                  updatedAt: { type: string, format: date-time }
+            meta: { $ref: "#/components/schemas/PaginationMeta" }
+
+    HomeDataResponse:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                featuredEquipment:
+                  type: array
+                  items: { $ref: "#/components/schemas/Equipment" }
+                recentEquipment:
+                  type: array
+                  items: { $ref: "#/components/schemas/Equipment" }
+                categories:
+                  type: array
+                  items: { type: string }
+                stats:
+                  type: object
+                  properties:
+                    totalEquipment: { type: integer }
+                    totalOwners: { type: integer }
+                    totalCustomers: { type: integer }
+                    completedRentals: { type: integer }
+
+security:
+  - bearerAuth: []
